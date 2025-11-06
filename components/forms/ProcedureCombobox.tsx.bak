@@ -1,0 +1,322 @@
+/**
+ * ProcedureCombobox Component
+ *
+ * Autocomplete combobox for selecting surgical procedures from catalog
+ * Features: multi-selection, real-time search, custom procedures, badges
+ */
+
+"use client";
+
+import { useState, useEffect } from "react";
+import { Check, ChevronsUpDown, X, Loader2, AlertCircle } from "lucide-react";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import {
+  Command,
+  CommandEmpty,
+  CommandGroup,
+  CommandInput,
+  CommandItem,
+} from "@/components/ui/command";
+import {
+  Popover,
+  PopoverContent,
+  PopoverTrigger,
+} from "@/components/ui/popover";
+import {
+  useProcedureCatalog,
+  useSearchProcedures,
+} from "@/lib/queries/procedureCatalog";
+
+// ============================================================================
+// TYPES
+// ============================================================================
+
+interface ProcedureComboboxProps {
+  value: string[];                      // Array de nombres de procedimientos seleccionados
+  onChange: (values: string[]) => void; // Callback cuando cambian las selecciones
+  placeholder?: string;                 // Placeholder del input
+  maxItems?: number;                    // Máximo de procedimientos permitidos
+  disabled?: boolean;                   // Deshabilita el componente
+}
+
+// ============================================================================
+// COMPONENT
+// ============================================================================
+
+export function ProcedureCombobox({
+  value,
+  onChange,
+  placeholder = "Buscar o escribir procedimiento...",
+  maxItems = 5,
+  disabled = false,
+}: ProcedureComboboxProps) {
+  // State management
+  const [open, setOpen] = useState(false);
+  const [searchQuery, setSearchQuery] = useState("");
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+
+  // Queries
+  const { data: catalog, isLoading: isCatalogLoading, error: catalogError } = useProcedureCatalog();
+  const { data: searchResults, isLoading: isSearching } = useSearchProcedures(debouncedQuery);
+
+  // Debounce search query (300ms)
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchQuery);
+    }, 300);
+    return () => clearTimeout(timer);
+  }, [searchQuery]);
+
+  // ============================================================================
+  // COMPUTED VALUES
+  // ============================================================================
+
+  /**
+   * Procedimientos a mostrar en el dropdown
+   * - Si hay búsqueda: muestra resultados filtrados
+   * - Si no hay búsqueda: muestra todo el catálogo (predefined + custom)
+   */
+  const displayedProcedures = (() => {
+    // Si hay búsqueda activa, usar resultados de búsqueda
+    if (searchQuery.trim()) {
+      return searchResults?.results || [];
+    }
+
+    // Si no hay búsqueda, mostrar todo el catálogo
+    if (catalog) {
+      const allProcedures = [
+        ...catalog.predefined,
+        ...catalog.custom.map((c) => c.name),
+      ];
+      return allProcedures;
+    }
+
+    return [];
+  })();
+
+  // ============================================================================
+  // HELPER FUNCTIONS
+  // ============================================================================
+
+  /**
+   * Determina si un procedimiento es predefinido
+   */
+  const isPredefined = (name: string): boolean => {
+    return catalog?.predefined.includes(name) ?? false;
+  };
+
+  /**
+   * Obtiene el contador de usos de un custom procedure
+   */
+  const getCustomUsageCount = (name: string): number | undefined => {
+    return catalog?.custom.find((c) => c.name === name)?.times_used;
+  };
+
+  /**
+   * Agrega procedimiento a la lista
+   */
+  const handleSelect = (procedureName: string) => {
+    if (!value.includes(procedureName) && value.length < maxItems) {
+      onChange([...value, procedureName]);
+      setSearchQuery("");
+      setOpen(false);
+    }
+  };
+
+  /**
+   * Remueve procedimiento de la lista
+   */
+  const handleRemove = (procedureName: string) => {
+    onChange(value.filter((v) => v !== procedureName));
+  };
+
+  /**
+   * Agrega procedimiento personalizado (entrada libre)
+   */
+  const handleCustomAdd = () => {
+    const trimmed = searchQuery.trim();
+    if (trimmed && !value.includes(trimmed) && value.length < maxItems) {
+      onChange([...value, trimmed]);
+      setSearchQuery("");
+      setOpen(false);
+    }
+  };
+
+  // ============================================================================
+  // RENDER HELPERS
+  // ============================================================================
+
+  /**
+   * Renderiza el badge de un procedimiento seleccionado
+   */
+  const renderSelectedBadge = (proc: string) => {
+    const predefined = isPredefined(proc);
+    const usageCount = getCustomUsageCount(proc);
+
+    return (
+      <Badge key={proc} variant="secondary" className="gap-2 pr-1">
+        <span className="max-w-[200px] truncate">{proc}</span>
+        {predefined && (
+          <span className="text-xs text-blue-600 font-semibold">Standard</span>
+        )}
+        {!predefined && usageCount !== undefined && usageCount > 0 && (
+          <span className="text-xs text-amber-600 font-semibold">
+            {usageCount}x usado
+          </span>
+        )}
+        <Button
+          variant="ghost"
+          size="sm"
+          className="h-4 w-4 p-0 hover:bg-transparent"
+          onClick={(e) => {
+            e.stopPropagation();
+            handleRemove(proc);
+          }}
+          disabled={disabled}
+        >
+          <X className="h-3 w-3" />
+        </Button>
+      </Badge>
+    );
+  };
+
+  // ============================================================================
+  // ERROR STATE - Allows free input even if catalog fails
+  // ============================================================================
+
+  // If catalog fails, we can still use the component with free input only
+  const catalogFailed = !!catalogError;
+
+  // ============================================================================
+  // MAIN RENDER
+  // ============================================================================
+
+  return (
+    <div className="space-y-2">
+      {/* Catalog error warning */}
+      {catalogFailed && (
+        <div className="flex items-center gap-2 p-2 bg-amber-50 border border-amber-200 rounded-md">
+          <AlertCircle className="h-4 w-4 text-amber-600 flex-shrink-0" />
+          <p className="text-xs text-amber-800">
+            No se pudo cargar el catálogo. Puede escribir procedimientos manualmente.
+          </p>
+        </div>
+      )}
+
+      {/* Selected badges */}
+      {value.length > 0 && (
+        <div className="flex flex-wrap gap-2">
+          {value.map((proc) => renderSelectedBadge(proc))}
+        </div>
+      )}
+
+      {/* Combobox input */}
+      {value.length < maxItems ? (
+        <Popover open={open} onOpenChange={setOpen}>
+          <PopoverTrigger asChild>
+            <Button
+              variant="outline"
+              role="combobox"
+              aria-expanded={open}
+              className="w-full justify-between"
+              disabled={disabled || isCatalogLoading}
+            >
+              {isCatalogLoading ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Cargando catálogo...
+                </>
+              ) : (
+                <>
+                  {placeholder}
+                  <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" />
+                </>
+              )}
+            </Button>
+          </PopoverTrigger>
+          <PopoverContent className="w-full p-0" align="start">
+            <Command shouldFilter={false}>
+              <CommandInput
+                placeholder="Buscar procedimiento..."
+                value={searchQuery}
+                onValueChange={setSearchQuery}
+              />
+              <CommandEmpty>
+                <div className="p-4 text-sm space-y-3">
+                  {isSearching ? (
+                    <div className="flex items-center gap-2 text-muted-foreground">
+                      <Loader2 className="h-4 w-4 animate-spin" />
+                      Buscando...
+                    </div>
+                  ) : searchQuery.trim() ? (
+                    <>
+                      <p className="text-muted-foreground">
+                        {catalogFailed
+                          ? `Escribir "${searchQuery}" como procedimiento personalizado`
+                          : `No se encontró "${searchQuery}"`}
+                      </p>
+                      <Button
+                        onClick={handleCustomAdd}
+                        variant="outline"
+                        size="sm"
+                        className="w-full"
+                      >
+                        Agregar &quot;{searchQuery}&quot;
+                      </Button>
+                    </>
+                  ) : (
+                    <p className="text-muted-foreground">
+                      {catalogFailed
+                        ? "Escribe el nombre del procedimiento..."
+                        : "Escribe para buscar procedimientos..."}
+                    </p>
+                  )}
+                </div>
+              </CommandEmpty>
+              <CommandGroup className="max-h-[300px] overflow-auto">
+                {displayedProcedures.map((proc) => {
+                  const isSelected = value.includes(proc);
+                  const predefined = isPredefined(proc);
+                  const usageCount = getCustomUsageCount(proc);
+
+                  return (
+                    <CommandItem
+                      key={proc}
+                      onSelect={() => handleSelect(proc)}
+                      disabled={isSelected}
+                      className="cursor-pointer"
+                    >
+                      <Check
+                        className={cn(
+                          "mr-2 h-4 w-4",
+                          isSelected ? "opacity-100" : "opacity-0"
+                        )}
+                      />
+                      <span className="flex-1">{proc}</span>
+                      {predefined && (
+                        <Badge variant="outline" className="ml-2 text-xs">
+                          Standard
+                        </Badge>
+                      )}
+                      {!predefined && usageCount !== undefined && usageCount > 0 && (
+                        <Badge variant="outline" className="ml-2 text-xs text-amber-600">
+                          {usageCount}x usado
+                        </Badge>
+                      )}
+                    </CommandItem>
+                  );
+                })}
+              </CommandGroup>
+            </Command>
+          </PopoverContent>
+        </Popover>
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          Máximo {maxItems} procedimientos alcanzado. Remueve uno para agregar otro.
+        </p>
+      )}
+    </div>
+  );
+}
